@@ -15,11 +15,24 @@ type Chat = {
   createdAt: number;
 };
 
-function storageKeyFor(userId: string) {
-  return `werkflows.chats.v1.${userId}`;
-}
 function activeKeyFor(userId: string) {
   return `werkflows.activeChat.v1.${userId}`;
+}
+
+async function saveChatRemote(chat: Chat) {
+  try {
+    await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: chat.title,
+        messages: chat.messages,
+        createdAt: chat.createdAt,
+      }),
+    });
+  } catch (err) {
+    console.error("Failed to save chat:", err);
+  }
 }
 
 const SUGGESTIONS = [
@@ -94,31 +107,34 @@ export default function Page() {
 
   useEffect(() => {
     if (!userLoaded || !userId) return;
+    let cancelled = false;
     setHydrated(false);
     setChats([]);
-    setActiveId(null);
-    try {
-      const raw = localStorage.getItem(storageKeyFor(userId));
-      if (raw) {
-        const parsed = JSON.parse(raw) as Chat[];
-        if (Array.isArray(parsed)) setChats(parsed);
+    (async () => {
+      try {
+        const res = await fetch("/api/chats");
+        if (!res.ok) throw new Error(`Failed to load chats (${res.status})`);
+        const data = (await res.json()) as { chats: Chat[] };
+        if (cancelled) return;
+        setChats(Array.isArray(data.chats) ? data.chats : []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (!cancelled) {
+          try {
+            const active = localStorage.getItem(activeKeyFor(userId));
+            if (active) setActiveId(active);
+          } catch {
+            // ignore
+          }
+          setHydrated(true);
+        }
       }
-      const active = localStorage.getItem(activeKeyFor(userId));
-      if (active) setActiveId(active);
-    } catch {
-      // ignore
-    }
-    setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [userLoaded, userId]);
-
-  useEffect(() => {
-    if (!hydrated || !userId) return;
-    try {
-      localStorage.setItem(storageKeyFor(userId), JSON.stringify(chats));
-    } catch {
-      // ignore
-    }
-  }, [chats, hydrated, userId]);
 
   useEffect(() => {
     if (!hydrated || !userId) return;
@@ -161,9 +177,14 @@ export default function Page() {
     setTimeout(() => textareaRef.current?.focus(), 0);
   }
 
-  function deleteChat(id: string) {
+  async function deleteChat(id: string) {
     setChats((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) setActiveId(null);
+    try {
+      await fetch(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch (err) {
+      console.error("Failed to delete chat:", err);
+    }
   }
 
   async function send(prefilled?: string) {
@@ -242,6 +263,17 @@ export default function Page() {
           })
         );
       }
+
+      saveChatRemote({
+        id: chatId,
+        title: current.title,
+        createdAt: current.createdAt,
+        messages: [
+          ...current.messages,
+          { role: "user", content: text },
+          { role: "assistant", content: acc },
+        ],
+      });
     } catch (err) {
       setChats((prev) =>
         prev.map((c) => {
