@@ -403,7 +403,6 @@ export default function Page() {
 
         <div className="px-4 py-3 border-t border-[var(--border)] flex items-center gap-3">
           <UserButton
-            afterSignOutUrl="/sign-in"
             appearance={{
               elements: {
                 userButtonAvatarBox: "w-8 h-8",
